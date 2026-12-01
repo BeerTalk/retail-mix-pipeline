@@ -276,11 +276,42 @@ if run("9"):
         category,
         case when SALE is null then 'none' else SALE end as sale_code,
         count(*)                                        as rows,
-        round(100 * count(*) / sum(count(*)) over (partition by category), 1)
-                                                        as pct_rows,
-        round(avg(MOVE), 1)                             as avg_units
+        round(100 * count(*) / sum(count(*)) over (partition by category), 1) as pct_rows,
+        round(avg(MOVE), 1) as avg_units
     from movement
     where OK = 1 and MOVE > 0
     group by category, sale_code
     order by category, sale_code
+""").to_string(index=False))
+#  check 10: reconcile raw CSV vs cleaned Parquet
+if run("10"):
+    print("\nCheck 10: raw vs Parquet, rows and sales")
+    print(query_df("""
+    with raw as (
+        select
+            category,
+            count(*)                        as raw_rows,
+            sum(PRICE * MOVE / QTY)         as raw_sales
+        from movement
+        where OK = 1 and MOVE > 0
+        group by category
+    ),
+    pq as (
+        select
+            category,
+            count(*)                        as pq_rows,
+            sum(sales)                      as pq_sales
+        from read_parquet('data/clean/movement/*/*/*.parquet', hive_partitioning = true)
+        group by category
+    )
+    select
+        r.category,
+        r.raw_rows,
+        p.pq_rows,
+        p.pq_rows - r.raw_rows              as row_diff,
+        round(r.raw_sales - p.pq_sales, 2)  as sales_diff
+    from raw as r
+    join pq as p
+        on r.category = p.category
+    order by r.category
 """).to_string(index=False))
